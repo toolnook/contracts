@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "toolnook-contracts"
 version = "0.1.0"
-description = "A local-first, file-based double-entry accounting ledger CLI for small teams and freelancers"
+description = "Issuance control and bookkeeping for assets on Stellar"
 readme = "README.md"
 license = { file = "LICENSE" }
 authors = [{ name = "Alex Rivera", email = "alex.rivera@protonmail.com" }]
 requires-python = ">=3.9"
-keywords = ["accounting", "ledger", "double-entry", "bookkeeping", "cli", "finance"]
+keywords = ["stellar", "soroban", "stablecoin", "reconciliation", "accounting", "ledger", "double-entry", "bookkeeping", "cli", "finance"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -28,6 +28,7 @@ classifiers = [
 [project.scripts]
 ledgerlite = "ledgerlite.cli:main"
 asset-scope = "ledgerlite.asset_scope_cli:main"
+issuance-check = "ledgerlite.issuance_cli:main"
 asset-scope-api = "ledgerlite.asset_scope_api:main"
 
 [project.optional-dependencies]
