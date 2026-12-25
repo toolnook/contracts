@@ -245,3 +245,73 @@ class TestHorizonClient:
     def test_custom_base_url(self):
         client = HorizonClient(base_url="http://localhost:8000")
         assert client.base_url == "http://localhost:8000"
+
+
+class TestMovementDirection:
+    ME, OTHER = "G" + "A" * 55, "G" + "B" * 55
+
+    def parse(self, **record):
+        base = {
+            "id": "7",
+            "type": "payment",
+            "from": self.OTHER,
+            "to": self.ME,
+            "amount": "10.0000000",
+            "transaction_hash": "h",
+            "created_at": "2026-12-01T00:00:00Z",
+        }
+        return HorizonClient()._parse_payment({**base, **record})
+
+    def book(self, payment, **options):
+        return reconcile_payments([payment], account_id=self.ME, **options)
+
+    def test_money_sent_is_an_expense(self):
+        (txn,) = self.book(self.parse(**{"from": self.ME, "to": self.OTHER}))
+        assert [(e.account, e.side) for e in txn.entries] == [
+            ("Expenses", "dr"),
+            ("Stellar Wallet", "cr"),
+        ]
+        assert txn.payee == self.OTHER[:16]
+
+    def test_the_payer_is_from_not_the_operation_source(self):
+        payment = self.parse(source_account="G" + "C" * 55)
+        assert payment.source_account == self.OTHER
+
+    def test_both_path_payment_types_are_kept(self):
+        for kind in ("path_payment_strict_receive", "path_payment_strict_send"):
+            payment = self.parse(type=kind, source_amount="2.0000000")
+            assert payment.payment_type == "path_payment"
+
+    def test_a_path_payment_sent_books_what_left(self):
+        payment = self.parse(
+            type="path_payment_strict_receive",
+            **{"from": self.ME, "to": self.OTHER},
+            asset_code="USDC",
+            asset_issuer="G" + "C" * 55,
+            source_amount="25.0000000",
+            source_asset_type="native",
+        )
+        (txn,) = self.book(payment)
+        assert txn.entries[1].credit == Decimal("25")
+
+    def test_other_assets_are_not_mixed_in(self):
+        payment = self.parse(asset_code="USDC", asset_issuer="G" + "C" * 55)
+        assert self.book(payment) == []
+        assert len(self.book(payment, asset=("USDC", "G" + "C" * 55))) == 1
+
+    def test_syncing_twice_imports_once(self, tmp_path, monkeypatch, capsys):
+        from ledgerlite.cli import main
+
+        path = tmp_path / "books.json"
+        payment = self.parse()
+        monkeypatch.setattr(HorizonClient, "get_all_payments", lambda *a, **k: [payment])
+        def run(*args):
+            monkeypatch.setattr("sys.argv", ["ledgerlite", "--ledger", str(path), *args])
+            main()
+        run("init")
+        for name, kind in (("Stellar Wallet", "asset"), ("Revenue", "revenue"), ("Expenses", "expense")):
+            run("account", "add", name, kind)
+        run("stellar", "sync", "--account", self.ME)
+        run("stellar", "sync", "--account", self.ME)
+        out = capsys.readouterr().out
+        assert "Synced 1 new XLM" in out and "Already imported: 1" in out

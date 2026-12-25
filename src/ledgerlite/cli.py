@@ -279,6 +279,11 @@ def cmd_stellar_sync(args: argparse.Namespace) -> None:
         print("Account IDs start with 'G' and are 56 characters long.")
         sys.exit(1)
 
+    code, _, issuer = args.asset.partition(":")
+    if not code or (code != "XLM" and not is_valid_account_id(issuer)):
+        print("Error: --asset must be XLM or CODE:ISSUER")
+        sys.exit(1)
+
     client = HorizonClient(network=args.network)
     print(f"Fetching payments for {args.account} from Horizon ({args.network})...")
 
@@ -288,14 +293,20 @@ def cmd_stellar_sync(args: argparse.Namespace) -> None:
             print(f"No payments found for {args.account}")
             return
 
-        txns = reconcile_payments(payments)
-        ledger.add_transactions(txns)
-        total_xlm = sum(
-            p.amount for p in payments if p.is_native()
+        imported = {t.id for t in storage.get_transactions()}
+        found = reconcile_payments(
+            payments,
+            args.wallet_account,
+            args.revenue_account,
+            expense_account=args.expense_account,
+            account_id=args.account,
+            asset=(code, issuer),
         )
-        print(f"Synced {len(txns)} payment(s) from Horizon")
-        if total_xlm:
-            print(f"  Total XLM: {total_xlm}")
+        txns = [t for t in found if t.id not in imported]
+        ledger.add_transactions(txns)
+        print(f"Synced {len(txns)} new {code} payment(s) from Horizon")
+        if len(found) > len(txns):
+            print(f"  Already imported: {len(found) - len(txns)}")
         print(f"  Network: {args.network}")
     except Exception as e:
         print(f"Error syncing from Horizon: {e}")
@@ -392,6 +403,10 @@ def build_parser() -> argparse.ArgumentParser:
     stellar_sync = stellar_sub.add_parser("sync", help="Sync XLM payments from Horizon API")
     stellar_sync.add_argument("--account", required=True, help="Stellar account ID (G...)")
     stellar_sync.add_argument("--network", default="public", choices=["public", "testnet"], help="Stellar network")
+    stellar_sync.add_argument("--asset", default="XLM", help="XLM or CODE:ISSUER; one asset per wallet account")
+    stellar_sync.add_argument("--wallet-account", default="Stellar Wallet", help="Asset account for the wallet")
+    stellar_sync.add_argument("--revenue-account", default="Revenue", help="Account for incoming payments")
+    stellar_sync.add_argument("--expense-account", default="Expenses", help="Account for outgoing payments")
     stellar_sync.add_argument("--limit", type=int, default=1000, help="Max records to fetch")
     stellar_sync.set_defaults(func=cmd_stellar_sync)
 
