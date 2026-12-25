@@ -1,6 +1,6 @@
 ---
 name: Feature Request
-about: Suggest a new feature for LedgerLite
+about: Suggest a new feature for Toolnook Contracts
 title: "[FEATURE] "
 labels: enhancement
 ---

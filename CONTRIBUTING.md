@@ -1,6 +1,6 @@
-# Contributing to LedgerLite
+# Contributing to Toolnook Contracts
 
-Thanks for your interest in improving LedgerLite! This guide covers the development workflow.
+Thanks for your interest in improving Toolnook Contracts! This guide covers the development workflow.
 
 ## Getting started
 
@@ -9,7 +9,19 @@ git clone https://github.com/toolnook/contracts.git
 cd contracts
 pip install -e ".[dev]"
 pytest -v
+
+# The Soroban contract
+cd soroban
+cargo test
 ```
+
+## Where things are
+
+- `soroban/issuance-gate`: the contract
+- `src/ledgerlite/issuance.py`: pairs mints and burns with a bank statement
+- `src/ledgerlite/stellar.py`, `soroban_rpc.py`: read the network
+- `src/ledgerlite/asset_scope*.py`: snapshot comparison and the HTTP API
+- the rest of `src/ledgerlite`: the double-entry ledger
 
 ## Development workflow
 
@@ -52,11 +64,12 @@ pytest -v
 
 - Use the bug report template for bugs.
 - Use the feature request template for new features.
-- Include the LedgerLite version, Python version, and a minimal reproduction case.
+- Include the commit you are on, Python version, and a minimal reproduction case.
 
 ## Pull request checklist
 
 - [ ] Tests pass (`pytest -v`)
+- [ ] For contract changes: `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass
 - [ ] Code uses type hints and docstrings
 - [ ] No `print()` statements in library code (only in `cli.py`)
 - [ ] Commit messages are descriptive

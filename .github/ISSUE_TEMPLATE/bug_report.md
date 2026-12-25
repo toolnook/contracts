@@ -1,6 +1,6 @@
 ---
 name: Bug Report
-about: Report a bug in LedgerLite
+about: Report a bug in Toolnook Contracts
 title: "[BUG] "
 labels: bug
 ---
@@ -26,7 +26,7 @@ What actually happened.
 
 ## Environment
 
-- LedgerLite version: `ledgerlite --version`
+- Commit:
 - Python version:
 - OS:
 
