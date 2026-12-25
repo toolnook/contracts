@@ -1,0 +1,21 @@
+[package]
+name = "issuance-gate"
+description = "Soroban contract that allows one mint per recorded bank deposit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+# Same version soroban-sdk uses; "serde" gives the JSON form that RPC returns.
+stellar-xdr = { version = "28.0.0", features = ["serde", "serde_json"] }
+serde_json = "1"

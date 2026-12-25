@@ -1,0 +1,197 @@
+[
+  {
+    "topicJson": [
+      {
+        "symbol": "deposit_recorded"
+      },
+      {
+        "bytes": "0101010101010101010101010101010101010101010101010101010101010101"
+      }
+    ],
+    "valueJson": {
+      "map": [
+        {
+          "key": {
+            "symbol": "amount"
+          },
+          "val": {
+            "i128": "500"
+          }
+        },
+        {
+          "key": {
+            "symbol": "evidence"
+          },
+          "val": {
+            "bytes": "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8"
+          }
+        },
+        {
+          "key": {
+            "symbol": "expires_at"
+          },
+          "val": {
+            "u64": "1800576000"
+          }
+        },
+        {
+          "key": {
+            "symbol": "to"
+          },
+          "val": {
+            "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "topicJson": [
+      {
+        "symbol": "minted"
+      },
+      {
+        "bytes": "0101010101010101010101010101010101010101010101010101010101010101"
+      }
+    ],
+    "valueJson": {
+      "map": [
+        {
+          "key": {
+            "symbol": "amount"
+          },
+          "val": {
+            "i128": "500"
+          }
+        },
+        {
+          "key": {
+            "symbol": "to"
+          },
+          "val": {
+            "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "topicJson": [
+      {
+        "symbol": "deposit_recorded"
+      },
+      {
+        "bytes": "0202020202020202020202020202020202020202020202020202020202020202"
+      }
+    ],
+    "valueJson": {
+      "map": [
+        {
+          "key": {
+            "symbol": "amount"
+          },
+          "val": {
+            "i128": "70"
+          }
+        },
+        {
+          "key": {
+            "symbol": "evidence"
+          },
+          "val": {
+            "bytes": "c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8"
+          }
+        },
+        {
+          "key": {
+            "symbol": "expires_at"
+          },
+          "val": {
+            "u64": "1800576000"
+          }
+        },
+        {
+          "key": {
+            "symbol": "to"
+          },
+          "val": {
+            "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "topicJson": [
+      {
+        "symbol": "deposit_cancelled"
+      },
+      {
+        "bytes": "0202020202020202020202020202020202020202020202020202020202020202"
+      }
+    ],
+    "valueJson": {
+      "map": []
+    }
+  },
+  {
+    "topicJson": [
+      {
+        "symbol": "redeemed"
+      },
+      {
+        "u64": "0"
+      }
+    ],
+    "valueJson": {
+      "map": [
+        {
+          "key": {
+            "symbol": "amount"
+          },
+          "val": {
+            "i128": "200"
+          }
+        },
+        {
+          "key": {
+            "symbol": "from"
+          },
+          "val": {
+            "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
+          }
+        },
+        {
+          "key": {
+            "symbol": "payout_ref"
+          },
+          "val": {
+            "bytes": "3232323232323232323232323232323232323232323232323232323232323232"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "topicJson": [
+      {
+        "symbol": "redemption_settled"
+      },
+      {
+        "u64": "0"
+      }
+    ],
+    "valueJson": {
+      "map": [
+        {
+          "key": {
+            "symbol": "evidence"
+          },
+          "val": {
+            "bytes": "3333333333333333333333333333333333333333333333333333333333333333"
+          }
+        }
+      ]
+    }
+  }
+]
