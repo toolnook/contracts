@@ -1,0 +1,20 @@
+name: Testnet run
+
+# Deploys issuance-gate to testnet with throwaway keys and walks through one
+# deposit, one refused repeat and one redemption. Needs no secrets.
+on:
+  workflow_dispatch:
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: soroban
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          rustup toolchain install stable --profile minimal --target wasm32v1-none
+          rustup default stable
+      - uses: stellar/stellar-cli@v30.1.0
+      - run: ./scripts/testnet.sh

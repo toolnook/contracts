@@ -1,4 +1,4 @@
-"""Local HTTP API for AssetScope snapshot comparisons."""
+"""Local HTTP API for AssetScope: snapshot comparison and issuance checks."""
 
 from __future__ import annotations
 
@@ -11,10 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from .asset_scope import AssetScopeInputError, compare_csv_snapshots
+from .issuance import IssuanceInputError, run_check
+from .soroban_rpc import SorobanRpcError
+from .stellar import HorizonError
 
 
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 COMPARE_PATH = "/api/assetscope/compare"
+ISSUANCE_PATH = "/api/assetscope/issuance"
 HEALTH_PATH = "/api/assetscope/health"
 
 
@@ -28,7 +32,9 @@ class AssetScopeAPIHandler(BaseHTTPRequestHandler):
         self._send_json(200, {"status": "ok"})
 
     def do_POST(self) -> None:
-        if self.path != COMPARE_PATH:
+        actions = {COMPARE_PATH: self._compare, ISSUANCE_PATH: self._issuance}
+        action = actions.get(self.path)
+        if action is None:
             self._send_json(404, {"error": "Not found"})
             return
         if self.headers.get_content_type() != "application/json":
@@ -49,8 +55,17 @@ class AssetScopeAPIHandler(BaseHTTPRequestHandler):
 
         try:
             payload = json.loads(self.rfile.read(content_length).decode("utf-8"))
-            report = self._compare(payload)
-        except (UnicodeDecodeError, json.JSONDecodeError, AssetScopeInputError, OSError) as error:
+            report = action(payload)
+        except (HorizonError, SorobanRpcError) as error:
+            self._send_json(502, {"error": str(error)})
+            return
+        except (
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            AssetScopeInputError,
+            IssuanceInputError,
+            OSError,
+        ) as error:
             self._send_json(400, {"error": str(error)})
             return
 
@@ -93,6 +108,23 @@ class AssetScopeAPIHandler(BaseHTTPRequestHandler):
                 tolerance=tolerance,
             )
         return report.to_dict()
+
+    def _issuance(self, payload: Any) -> dict[str, object]:
+        if not isinstance(payload, dict):
+            raise AssetScopeInputError("Request body must be a JSON object")
+        optional = {}
+        for key in ("contract_id", "salt"):
+            value = payload.get(key, "")
+            if not isinstance(value, str):
+                raise AssetScopeInputError(f"{key} must be a string")
+            optional[key] = value
+        return run_check(
+            asset_code=self._required_string(payload, "asset_code"),
+            asset_issuer=self._required_string(payload, "asset_issuer"),
+            network=self._required_string(payload, "network"),
+            bank_csv=self._required_string(payload, "bank_csv"),
+            **optional,
+        )
 
     @staticmethod
     def _required_string(payload: dict[str, Any], key: str, *, allow_empty: bool = False) -> str:

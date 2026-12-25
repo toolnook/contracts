@@ -22,8 +22,8 @@
   <main class="wrap">
     <section class="hero">
       <div class="eyebrow">Toolnook for Stellar · Contracts</div>
-      <h1>Keep a clearer record of payments.</h1>
-      <p>This command-line tool keeps a small bookkeeping ledger on your computer. It can also read a Stellar account's payment history from Horizon and bring those entries into the ledger for you to review.</p>
+      <h1>Match every mint to a deposit.</h1>
+      <p>If you issue an asset on Stellar, this toolkit pairs each mint and burn with your bank statement, and includes a Soroban contract that allows one mint per deposit. It also keeps a small bookkeeping ledger on your computer, which is what this guide starts with.</p>
       <div class="actions">
         <a class="button" href="#start">Start here</a>
         <a class="button secondary" href="https://github.com/toolnook/contracts">View the code</a>
@@ -35,8 +35,8 @@
       <p class="lead">Use one project or combine them; each solves a different job around Stellar.</p>
       <div class="projects">
         <a href="https://toolnook.github.io/backend/">Backend · API gateway</a>
-        <a href="https://toolnook.github.io/frontend/">Frontend · contract docs</a>
-        <a href="https://github.com/toolnook/contracts" aria-current="page">Contracts · payment ledger</a>
+        <a href="https://toolnook.github.io/frontend/">Frontend · issuer dashboard</a>
+        <a href="https://github.com/toolnook/contracts" aria-current="page">Contracts · issuance control</a>
       </div>
     </section>
 
@@ -62,7 +62,8 @@ cd contracts
 python -m pip install -e .</code></pre></article>
         <article class="card"><span class="step">2</span><h3>Start your ledger</h3><pre><code>ledgerlite init
 ledgerlite account add "Stellar Wallet" asset
-ledgerlite account add "XLM Revenue" revenue
+ledgerlite account add "Revenue" revenue
+ledgerlite account add "Expenses" expense
 ledgerlite balance</code></pre><p>The ledger is stored at <code>~/.ledgerlite/ledger.json</code> by default.</p></article>
         <article class="card"><span class="step">3</span><h3>Optionally sync testnet</h3><pre><code>ledgerlite stellar sync \
   --account YOUR_STELLAR_PUBLIC_KEY \

@@ -1,6 +1,19 @@
 # Changelog
 
-All notable changes to LedgerLite are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
+All notable changes to Toolnook Contracts are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+- `issuance-gate`, a Soroban contract that allows one mint per recorded deposit, with separate recorder and minter, a limit per window and redemptions
+- `issuance-check`, which pairs every mint and burn with a line of the bank statement, and `POST /api/assetscope/issuance`
+- Horizon supply lookup, retries for rate limits and server errors, and a Soroban RPC event reader
+
+### Fixed
+- `stellar sync` booked money sent as revenue; it is now an expense
+- `stellar sync` ignored path payments
+- `stellar sync` added different assets together in one account; it now imports one asset at a time
+- `stellar sync` imported everything again on each run
 
 ## [0.1.0] — 2026-11-03
 

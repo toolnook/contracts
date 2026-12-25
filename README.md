@@ -2,85 +2,123 @@
 
 # Toolnook Contracts
 
-**The accounting core and snapshot API for AssetScope.** The Contracts service validates issuer snapshots and compares reported Stellar balances, booked liabilities, and reserve values. Its local-first ledger and CLI remain available for bookkeeping workflows.
+**Issuance control for assets on Stellar: every mint has a deposit behind it, and you can prove which one.**
 
-[Read the beginner-friendly guide](https://toolnook.github.io/contracts/) · [Browse all Toolnook projects](https://github.com/toolnook)
+If you issue a stablecoin or any other backed asset, two things can go wrong between your bank and the network: units are created for money that never came, or money comes and the units are created twice. This repository covers both sides:
 
-## What does it do?
+| Part | What it does |
+| --- | --- |
+| [`issuance-gate`](soroban/issuance-gate) | A Soroban contract that becomes the asset's admin. One person records a deposit, a different person mints it, and each deposit reference works once. |
+| `issuance-check` | Reads the mints and burns from the network, pairs them with your bank statement and lists what does not match. |
+| `asset-scope` | Compares three balance snapshots: on-chain, booked liabilities and reserves. |
+| `ledgerlite` | A local double-entry ledger that imports a Stellar account's payments. |
 
-A ledger is an organized record of money coming in and going out. This command-line tool stores that record in a local file, rather than requiring you to run a database server. Its double-entry rules help make sure each transaction balances.
+It works with [toolnook/backend](https://github.com/toolnook/backend), a gateway that caches Horizon, and [toolnook/frontend](https://github.com/toolnook/frontend), the dashboard.
 
-The optional Stellar sync reads an account's payment history from Horizon and imports it into the ledger. Imported entries should still be reviewed and categorized for your own bookkeeping needs.
+> **Status:** early. The contract is tested but has not been audited or used with real money. Try it on testnet.
 
-## Try it locally
+## Check your mints
 
-You need Python 3.9 or newer.
+You need Python 3.9 or newer. There are no other dependencies.
 
 ```bash
 git clone https://github.com/toolnook/contracts.git
 cd contracts
 python -m pip install -e .
+
+issuance-check check \
+  --asset-code NGNT --asset-issuer G... --network testnet \
+  --bank examples/bank.csv
+```
+
+The bank statement is a CSV, one line per transfer:
+
+```csv
+reference,direction,amount,booked_on
+DEP-1,in,1000,2026-12-01
+PAY-1,out,400,2026-12-02
+```
+
+A mint is paired with an incoming line, and a burn with an outgoing one. For ordinary payments the reference is the transaction memo. For mints made through the contract it is the hashed deposit reference (add `--contract C...`).
+
+| Finding | Meaning |
+| --- | --- |
+| `mint_without_deposit` | Units were created and no incoming line explains them. |
+| `duplicate_mint` | One deposit was minted by more than one transaction. |
+| `deposit_not_minted` | Money arrived and the customer never got their units. |
+| `burn_without_payout` | Units were returned and no payout is on the statement. |
+| `duplicate_burn` | One payout is claimed by more than one burn. |
+| `payout_without_burn` | Money was paid out and the units still circulate. |
+| `amount_mismatch` | Both sides exist and the amounts differ. |
+
+The exit code is 0 when everything matches, 1 when something needs review and 2 when the check could not run, so it fits in a scheduled job. Each report carries a SHA-256 of its own content.
+
+A clean report means the statement you supplied and the network agree. It is not an audit, and it does not prove reserves.
+
+## Mint through the contract
+
+[`soroban/README.md`](soroban/README.md) has the function list, the roles, what the contract can and cannot stop, and how to deploy it. To see a full cycle on testnet with throwaway keys:
+
+```bash
+cd soroban
+./scripts/testnet.sh   # needs stellar-cli
+```
+
+## Keep books for a Stellar account
+
+```bash
 ledgerlite init
 ledgerlite account add "Stellar Wallet" asset
-ledgerlite account add "XLM Revenue" revenue
+ledgerlite account add "Revenue" revenue
+ledgerlite account add "Expenses" expense
+ledgerlite stellar sync --account G... --network testnet
 ledgerlite balance
 ```
 
-By default, the ledger is stored under `~/.ledgerlite/ledger.json`. To sync a Stellar account, use its public address (not a secret key):
+Money that arrived is booked as revenue and money that left as an expense; change the account names with `--revenue-account` and `--expense-account`, and review the entries before you rely on them. Running the sync again only adds what is new. Keep one wallet account per asset: pass `--asset USDC:G...` with its own `--wallet-account`.
 
-```bash
-ledgerlite stellar sync --account YOUR_STELLAR_PUBLIC_KEY --network testnet
-```
+## Compare balance snapshots
 
-Choose `public` only when you intend to use Stellar's public network. Review imported transactions before relying on them for financial reporting.
-
-## Concepts in plain language
-
-| Term | Meaning |
-| --- | --- |
-| Account | A named category in your books, such as a wallet, income, or expense. |
-| Double-entry | Each transaction records equal debits and credits, helping the ledger stay balanced. |
-| Horizon | Stellar's HTTP API for looking up accounts and payment history. |
-| Reconciliation | Comparing recorded transactions with payment activity to find and resolve differences. |
-
-## AssetScope (early prototype)
-
-`asset-scope` compares three CSV snapshots for one issued asset: on-chain balances, booked liabilities, and reported reserve value. Every amount must already be expressed in the issued asset's units. The tool uses decimal arithmetic, rejects repeated source references, and flags mismatched snapshot dates or balances.
-
-Each CSV uses this header; `source_ref` must be unique within its file. The report includes each input filename and SHA-256 digest so the exact imported files can be identified later:
+`asset-scope` compares three CSV snapshots of one asset. Every amount must already be in the asset's units:
 
 ```csv
 asset_code,asset_issuer,amount_in_issued_asset_units,as_of,source_ref
 USD,G...,125.50,2026-11-01,statement-row-001
 ```
 
-Run the CLI after installing the package:
-
 ```bash
-asset-scope \
-  --asset-code USD \
-  --asset-issuer YOUR_STELLAR_ISSUER \
-  --onchain onchain.csv \
-  --ledger liabilities.csv \
-  --reserves reserves.csv \
+asset-scope --asset-code USD --asset-issuer G... \
+  --onchain onchain.csv --ledger liabilities.csv --reserves reserves.csv \
   --output reconciliation.json
 ```
 
-This first slice compares supplied snapshots; it does not fetch or independently verify them. Reserve valuations must be converted to the issued asset's units before import. A clean report is not proof of reserves, solvency, legal compliance, or an audit opinion.
-
-The local API accepts the same CSV snapshots as JSON fields and returns the same report. It binds to localhost by default:
+## Run the API
 
 ```bash
-asset-scope-api --host 127.0.0.1 --port 8091
+asset-scope-api   # http://127.0.0.1:8091
 ```
 
-The Backend gateway forwards `/api/assetscope/*` to this API, and the Frontend dashboard posts the three files through that route. See the [Backend integrated setup](https://github.com/toolnook/backend#run-the-integrated-assetscope-app-locally) to run all three repositories together. The API has no authentication in this prototype; keep it on localhost.
+| Route | Body |
+| --- | --- |
+| `POST /api/assetscope/issuance` | `asset_code`, `asset_issuer`, `network`, `bank_csv`, optional `contract_id` and `salt` |
+| `POST /api/assetscope/compare` | `asset_code`, `asset_issuer`, `onchain_csv`, `ledger_csv`, `reserves_csv`, optional `tolerance` |
+| `GET /api/assetscope/health` | |
 
-## Explore and contribute
+There is no sign-in, so keep it on localhost. [Backend](https://github.com/toolnook/backend#run-assetscope) explains how to run all three repositories together.
 
-- [Project guide and examples](https://toolnook.github.io/contracts/)
-- [Source code](https://github.com/toolnook/contracts)
-- [Report a problem](https://github.com/toolnook/contracts/issues)
-- [Contribution guide](CONTRIBUTING.md)
+| Variable | Use |
+| --- | --- |
+| `TOOLNOOK_HORIZON_PUBLIC_URL`, `TOOLNOOK_HORIZON_TESTNET_URL` | Read Horizon through another address, such as the gateway |
+| `TOOLNOOK_RPC_TESTNET_URL` | Another testnet RPC server |
+| `TOOLNOOK_RPC_PUBLIC_URL` | Needed to read contract events on the public network |
 
-Run the test suite with `pytest -v`. This project is open source under the [MIT License](LICENSE).
+## Related projects
+
+- [Plimsoll](https://github.com/plimsoll-protocol/plimsoll-contracts) publishes how much of an asset is backed, for others to check. Toolnook works earlier, inside the issuer, on each single mint.
+- [Nostro](https://github.com/nostro-labs/nostro) reconciles expected payments for products that receive money on Stellar.
+
+## Contribute
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Run `pytest` for the Python code and `cargo test` in `soroban/` for the contract.
+
+[MIT License](LICENSE)

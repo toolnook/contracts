@@ -10,11 +10,14 @@ bookkeeping so businesses accepting XLM can reconcile their books.
 from __future__ import annotations
 
 import json
-import urllib.request
+import os
+import time
 import urllib.error
-from dataclasses import dataclass, field
+import urllib.request
+from dataclasses import dataclass
 from decimal import Decimal
-from typing import Optional
+from typing import Callable, Iterator, Optional
+from urllib.parse import parse_qs, urlencode, urlparse
 
 
 # ── Constants ──────────────────────────────────────────────
@@ -28,6 +31,18 @@ NETWORK_PASSPHRASES = {
     "public": "Public Global Stellar Network ; September 2015",
     "testnet": "Test SDF Network ; September 2015",
 }
+
+# Set these to send Horizon traffic through another endpoint, such as the
+# Toolnook gateway, which adds caching and rate limiting.
+HORIZON_URL_ENV = {
+    "public": "TOOLNOOK_HORIZON_PUBLIC_URL",
+    "testnet": "TOOLNOOK_HORIZON_TESTNET_URL",
+}
+
+RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+PATH_PAYMENT_TYPES = frozenset(
+    {"path_payment", "path_payment_strict_receive", "path_payment_strict_send"}
+)
 
 # 1 XLM = 10,000,000 stroops
 STROOPS_PER_XLM = Decimal("10000000")
@@ -48,6 +63,10 @@ class StellarPayment:
     created_at: str  # ISO timestamp
     memo: str = ""
     payment_type: str = "payment"  # payment, create_account, path_payment
+    # Path payments debit the sender in one asset and pay out in another.
+    sent_amount: Optional[Decimal] = None
+    sent_asset_code: str = ""
+    sent_asset_issuer: str = ""
 
     def to_entry_amount(self) -> Decimal:
         """Return the amount as a Decimal in the asset's units."""
@@ -72,32 +91,94 @@ class StellarAccount:
 
 # ── Horizon client ─────────────────────────────────────────
 
+class HorizonError(RuntimeError):
+    """Horizon could not be reached or returned an unusable answer."""
+
+
 class HorizonClient:
     """Minimal HTTP client for Stellar Horizon REST API.
 
-    Only uses the standard library (urllib) — no external dependencies.
-    Handles pagination via the Horizon cursor mechanism.
+    Only uses the standard library (urllib), so there is nothing to install.
+    Follows Horizon's cursors and retries rate limits and server errors.
     """
 
-    def __init__(self, network: str = "public", base_url: str = ""):
+    def __init__(
+        self,
+        network: str = "public",
+        base_url: str = "",
+        max_retries: int = 3,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
         self.network = network
-        self.base_url = base_url or HORIZON_URLS.get(network, HORIZON_URLS["public"])
+        fallback = HORIZON_URLS.get(network, HORIZON_URLS["public"])
+        configured = os.environ.get(HORIZON_URL_ENV.get(network, ""), "")
+        self.base_url = (base_url or configured or fallback).rstrip("/")
+        self.max_retries = max_retries
+        self._sleep = sleep
 
     def _get(self, path: str) -> dict:
-        """Make a GET request to Horizon and return parsed JSON."""
+        """GET a Horizon path as JSON. A 404 comes back as an empty dict."""
         url = f"{self.base_url}{path}"
         req = urllib.request.Request(url, headers={"Accept": "application/hal+json"})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                return {}
-            raise
+        attempt = 0
+        while True:
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    # parse_float keeps every decimal digit Horizon sent.
+                    return json.loads(resp.read().decode("utf-8"), parse_float=Decimal)
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    return {}
+                if error.code not in RETRY_STATUSES or attempt >= self.max_retries:
+                    raise HorizonError(f"Horizon answered {error.code} for {path}") from error
+                delay = _retry_after(error.headers.get("Retry-After")) or 2.0**attempt
+            except (urllib.error.URLError, TimeoutError) as error:
+                if attempt >= self.max_retries:
+                    raise HorizonError(f"cannot reach Horizon: {error}") from error
+                delay = 2.0**attempt
+            except ValueError as error:
+                raise HorizonError(f"Horizon sent invalid JSON for {path}") from error
+            attempt += 1
+            self._sleep(min(delay, 30.0))
 
     def get_account(self, account_id: str) -> dict:
         """Fetch account details from Horizon."""
         return self._get(f"/accounts/{account_id}")
+
+    def iter_payment_records(self, account_id: str, cursor: str = "") -> Iterator[dict]:
+        """Yield raw payment operations, oldest first, across every page."""
+        limit = 200
+        while True:
+            query = {"limit": limit, "order": "asc", "join": "transactions"}
+            if cursor:
+                query["cursor"] = cursor
+            data = self._get(f"/accounts/{account_id}/payments?{urlencode(query)}")
+            records = data.get("_embedded", {}).get("records", [])
+            yield from records
+            if len(records) < limit:
+                return
+            cursor = records[-1]["paging_token"]
+
+    def get_asset_supply(self, asset_code: str, asset_issuer: str) -> Optional[Decimal]:
+        """Total units of an issued asset held anywhere on the network.
+
+        Adds up trustlines in every authorization state, claimable balances,
+        liquidity pools and contract balances. Returns None when Horizon has
+        no record of the asset.
+        """
+        query = urlencode({"asset_code": asset_code, "asset_issuer": asset_issuer})
+        records = self._get(f"/assets?{query}").get("_embedded", {}).get("records", [])
+        for record in records:
+            if (record.get("asset_code"), record.get("asset_issuer")) != (
+                asset_code,
+                asset_issuer,
+            ):
+                continue
+            held = sum((Decimal(str(v)) for v in record.get("balances", {}).values()), Decimal("0"))
+            for key in ("claimable_balances_amount", "liquidity_pools_amount", "contracts_amount"):
+                held += Decimal(str(record.get(key, "0")))
+            return held
+        return None
 
     def get_payments(
         self,
@@ -110,28 +191,18 @@ class HorizonClient:
         Returns a list of StellarPayment objects and the next pagination
         cursor (or None if there are no more results).
         """
-        path = f"/accounts/{account_id}/payments?limit={limit}&order=asc"
+        query = {"limit": limit, "order": "asc", "join": "transactions"}
         if cursor:
-            path += f"&cursor={cursor}"
-
-        data = self._get(path)
+            query["cursor"] = cursor
+        data = self._get(f"/accounts/{account_id}/payments?{urlencode(query)}")
         records = data.get("_embedded", {}).get("records", [])
+        parsed = (self._parse_payment(record) for record in records)
+        payments = [payment for payment in parsed if payment]
 
-        payments: list[StellarPayment] = []
-        for record in records:
-            payment = self._parse_payment(record)
-            if payment:
-                payments.append(payment)
-
-        # Get next cursor
         next_link = data.get("_links", {}).get("next", {}).get("href", "")
         next_cursor = None
-        if next_link:
-            from urllib.parse import urlparse, parse_qs
-            parsed = urlparse(next_link)
-            params = parse_qs(parsed.query)
-            next_cursor = params.get("cursor", [None])[0]
-
+        if next_link and records:
+            next_cursor = parse_qs(urlparse(next_link).query).get("cursor", [None])[0]
         return payments, next_cursor
 
     def get_all_payments(
@@ -142,58 +213,46 @@ class HorizonClient:
         """Fetch all payments for an account, handling pagination."""
         all_payments: list[StellarPayment] = []
         cursor: Optional[str] = ""
-
+        # A page can hold only operations this parser skips, so an empty page
+        # of payments is not the end; a missing cursor is.
         while cursor is not None and len(all_payments) < max_records:
-            payments, next_cursor = self.get_payments(account_id, cursor or "")
+            payments, cursor = self.get_payments(account_id, cursor)
             all_payments.extend(payments)
-            cursor = next_cursor
-            if not payments:
-                break
-
         return all_payments[:max_records]
 
     def _parse_payment(self, record: dict) -> Optional[StellarPayment]:
         """Parse a Horizon payment operation record into a StellarPayment."""
         ptype = record.get("type", "payment")
-
-        if ptype == "payment":
+        common = dict(
+            id=record.get("id", ""),
+            transaction_hash=record.get("transaction_hash", ""),
+            created_at=record.get("created_at", ""),
+            memo=record.get("transaction", {}).get("memo", ""),
+        )
+        if ptype == "payment" or ptype in PATH_PAYMENT_TYPES:
             return StellarPayment(
-                id=record.get("id", ""),
-                source_account=record.get("source_account", ""),
+                # "from" is who paid; "source_account" only signed the operation.
+                source_account=record.get("from") or record.get("source_account", ""),
                 destination=record.get("to", ""),
-                amount=Decimal(record.get("amount", "0")),
+                amount=Decimal(str(record.get("amount", "0"))),
                 asset_code=record.get("asset_code", "XLM"),
                 asset_issuer=record.get("asset_issuer", ""),
-                transaction_hash=record.get("transaction_hash", ""),
-                created_at=record.get("created_at", ""),
-                memo=record.get("transaction", {}).get("memo", ""),
-                payment_type="payment",
+                payment_type="payment" if ptype == "payment" else "path_payment",
+                sent_amount=_optional_decimal(record.get("source_amount")),
+                sent_asset_code=record.get("source_asset_code", "XLM"),
+                sent_asset_issuer=record.get("source_asset_issuer", ""),
+                **common,
             )
-        elif ptype == "create_account":
+        if ptype == "create_account":
             return StellarPayment(
-                id=record.get("id", ""),
                 source_account=record.get("funder", ""),
                 destination=record.get("account", ""),
-                amount=Decimal(record.get("starting_balance", "0")),
+                amount=Decimal(str(record.get("starting_balance", "0"))),
                 asset_code="XLM",
                 asset_issuer="",
-                transaction_hash=record.get("transaction_hash", ""),
-                created_at=record.get("created_at", ""),
                 payment_type="create_account",
+                **common,
             )
-        elif ptype == "path_payment":
-            return StellarPayment(
-                id=record.get("id", ""),
-                source_account=record.get("source_account", ""),
-                destination=record.get("to", ""),
-                amount=Decimal(record.get("amount", "0")),
-                asset_code=record.get("asset_code", "XLM"),
-                asset_issuer=record.get("asset_issuer", ""),
-                transaction_hash=record.get("transaction_hash", ""),
-                created_at=record.get("created_at", ""),
-                payment_type="path_payment",
-            )
-
         return None
 
     def get_latest_ledger(self) -> dict:
@@ -234,31 +293,84 @@ def payment_to_description(payment: StellarPayment) -> str:
     return f"Stellar {payment.payment_type}: {format_xlm(payment.amount) if payment.is_native() else payment.amount} {asset} {direction} {source}"
 
 
+def account_movement(
+    payment: StellarPayment,
+    account_id: str,
+    asset: tuple[str, str] = ("XLM", ""),
+) -> Decimal:
+    """What a payment did to one account's balance of one asset.
+
+    Positive when units arrived, negative when they left, zero when the
+    payment did not touch that asset or the account paid itself.
+    """
+    change = Decimal("0")
+    if payment.destination == account_id and asset == (payment.asset_code, payment.asset_issuer):
+        change += payment.amount
+    if payment.source_account == account_id:
+        if payment.sent_amount is None:
+            sent, sent_asset = payment.amount, (payment.asset_code, payment.asset_issuer)
+        else:
+            sent = payment.sent_amount
+            sent_asset = (payment.sent_asset_code, payment.sent_asset_issuer)
+        if asset == sent_asset:
+            change -= sent
+    return change
+
+
 def reconcile_payments(
     payments: list[StellarPayment],
     ledger_account: str = "Stellar Wallet",
     revenue_account: str = "Revenue",
+    *,
+    expense_account: str = "Expenses",
+    account_id: str = "",
+    asset: tuple[str, str] = ("XLM", ""),
 ) -> list:
-    """Convert Stellar payments into double-entry transaction dicts.
+    """Convert Stellar payments into balanced double-entry transactions.
 
-    Each payment becomes a balanced transaction: debit the wallet
-    (asset increase), credit revenue.
+    With ``account_id``, money that arrived debits the wallet and credits
+    revenue, money that left debits expenses and credits the wallet, and
+    payments that did not move ``asset`` for that account are skipped.
+    Without it, every payment is treated as incoming.
     """
     from .models import Entry, Transaction
 
     transactions: list[Transaction] = []
     for payment in payments:
-        amount = payment.amount
-        txn = Transaction(
-            date=payment.created_at[:10] if payment.created_at else "",
-            description=payment_to_description(payment),
-            payee=payment.source_account[:16] if payment.source_account else "",
-            tags=["stellar", payment.asset_code.lower()],
-            entries=[
+        change = account_movement(payment, account_id, asset) if account_id else payment.amount
+        if change == 0:
+            continue
+        amount = abs(change)
+        if change > 0:
+            payee = payment.source_account
+            entries = [
                 Entry(account=ledger_account, debit=amount),
                 Entry(account=revenue_account, credit=amount),
-            ],
+            ]
+        else:
+            payee = payment.destination
+            entries = [
+                Entry(account=expense_account, debit=amount),
+                Entry(account=ledger_account, credit=amount),
+            ]
+        transactions.append(
+            Transaction(
+                # The operation id is unique on the network, so a second sync
+                # can recognise what it already imported.
+                id=f"stellar-{payment.id}" if payment.id else "",
+                date=payment.created_at[:10] if payment.created_at else "",
+                description=payment_to_description(payment),
+                payee=payee[:16],
+                tags=["stellar", payment.asset_code.lower()],
+                entries=entries,
+            )
         )
-        transactions.append(txn)
-
     return transactions
+
+
+def _optional_decimal(value: object) -> Optional[Decimal]:
+    return None if value is None else Decimal(str(value))
+
+
+def _retry_after(value: Optional[str]) -> float:
+    return float(value) if value and value.isdigit() else 0.0

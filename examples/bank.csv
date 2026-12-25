@@ -1,0 +1,5 @@
+reference,direction,amount,booked_on
+DEP-1,in,1000,2026-12-01
+DEP-2,in,250,2026-12-01
+DEP-3,in,75.50,2026-12-02
+PAY-1,out,400,2026-12-02
